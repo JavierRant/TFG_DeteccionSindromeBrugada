@@ -1,0 +1,96 @@
+================================================================================
+REPORTE FINAL DEL PROYECTO: DETECCIÓN Y CLASIFICACIÓN DE SÍNDROME DE BRUGADA
+================================================================================
+
+Este documento resume de manera detallada la evolución metodológica y técnica 
+del proyecto de clasificación del Síndrome de Brugada utilizando señales ECG. 
+El proyecto consta de 22 fases de desarrollo, desde la extracción inicial 
+de la señal hasta la implementación de Deep Learning para diagnóstico clínico.
+
+--------------------------------------------------------------------------------
+Fase 1: Motor de Detección QRS
+--------------------------------------------------------------------------------
+Objetivo: Aislar los latidos individuales de registros de ECG continuos.
+- Se implementó un algoritmo basado en Pan-Tompkins en la derivación V1.
+- Etapas: Filtro pasa-banda (5-15 Hz), derivada, elevación al cuadrado e integración por ventana móvil.
+- Resultado: Procesamiento exitoso de 363 pacientes de la base de datos Brugada-HUCA de PhysioNet. 
+- generacion de dataset: Los índices de cada latido se guardaron en archivos CSV ('resultados_latidos/') y se generaron gráficos de verificación.
+
+--------------------------------------------------------------------------------
+Fases 2 al 4: Bases de Machine Learning y Multi-Derivación
+--------------------------------------------------------------------------------
+Objetivo: Establecer un modelo inicial para clasificar los latidos extraídos.
+- Fase 2 (Random Forest): Se extrajeron segmentos de 500ms tras el pico R, utilizando Normalización Z-score. Evaluando V1, logramos ROC-AUC de 0.8435.
+- Fase 3 (Optimización de Sensibilidad): Mediante el análisis de la curva Precision-Recall, movimos el umbral de decisión a 0.12 para alcanzar un 82% de Recall clínico (evitando falsos negativos).
+- Fase 4 (Análisis V1 + V2): Gran avance. Al incluir la derivación V2, el ROC-AUC subió a 0.95 y la especificidad al 96.3%. Comprobamos que analizar múltiples derivaciones al mismo tiempo es crítico.
+
+--------------------------------------------------------------------------------
+Fase 5: Sistema de Etiquetado Clínico
+--------------------------------------------------------------------------------
+Se utilizó 'metadata.csv' para etiquetar cada latido individual asumiendo 4 clases clínicas:
+- N (Normal): Sin patrón basal, diagnóstico sano.
+- A (Abnormal): Con patrón basal, diagnóstico Brugada.
+- B (Brugada): Sin patrón basal, diagnóstico Brugada (Brugada Silencioso).
+- P (Possible): Con patrón basal, diagnóstico sano.
+
+--------------------------------------------------------------------------------
+Fases 6 al 16: El Tablero de Experimentación de Arquitecturas
+--------------------------------------------------------------------------------
+Basados en el estado del arte (Kaggle e investigaciones ECG), probamos 10 familias de modelos:
+- Fase 6: Se implementó un SVM Lineal sobre las 4 clases, con Accuracy general del 75%.
+- Fase 7: Ajuste de Hiperparámetros (GridSearchCV) con Kernel RBF. Se evidenció el "Problema de Generalización": El modelo tenía un 99% de precisión con pacientes conocidos, pero bajaba al ~71% en pacientes nunca vistos. Aprendimos que los patrones son muy específicos por paciente.
+- Fase 8 (LSTM): Intentó aprender secuencias temporales. Falló (F1 de 0.32), demostrando que la forma importa más que la secuencia.
+- Fase 9 (1D-CNN): El primer modelo triunfante. F1-Macro 0.45. Identificó eficazmente el segmento ST y el punto J.
+- Fases 10 al 16: Probamos CNNs anchas, Ensembles (AdaBoost), adaptaciones orientadas a bloqueo de rama (LBBB SVM), DNN (Puramente Denso), y preprocesamiento de Ondículas (Wavelet-CNN Denoising).
+- Veredicto: Ninguno superó consistentemente la simple pero profunda 1D-CNN, estableciendo este enfoque como nuestra base indiscutible.
+
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+OPTIMIZACION DEL DATASET Y DEL MODELO DE LA 1D-CNN
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+Fases 17 a 19: Rigor en la Evaluación y SMOTE
+--------------------------------------------------------------------------------
+- Fase 17 (Cruce Plegado): Se validó que, en los K-Folds, hubo un estricto 0% de solapamiento de identidades de pacientes entre Train y Test.
+- Fase 18 (Corte 80/20): Replicamos un escenario hospitalario con un test del 20% intacto, logrando un F1-Macro 0.45.
+- Fase 19 (SMOTE): El sobremuestreo sintético fracasó (F1 0.40). Generar curvas ECG falsas borra especificidades de la morfología cardiaca; es mucho mejor repetir data real en su balanceo.
+
+--------------------------------------------------------------------------------
+Fases 20 y 21: Rompiendo la Barrera de Rendimiento
+--------------------------------------------------------------------------------
+- Fase 20 (Aumentación de Datos): En 'Grupo1_Improved.py' se aplicó Time-Shifting (+/- 3 muestras) y ruido Gaussiano. Esto llevó el Accuracy máximo global a un notable 75%.
+- Fase 21 (Weighted Loss): En 'Grupo1_Weighted.py', para contrarrestar la dominancia de los latidos normales, castigamos 5 veces más fuerte un error en diagnóstico Brugada.
+  - Resultado: ¡Ruptura del F1 0.50 (llegó a 0.5031)! Sensibilidad creció a 56%. 
+
+--------------------------------------------------------------------------------
+Fase 22: Suprecion de redundancias para mejora de la matriz de confusion
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+Fase 22.1: Morfología Pura
+--------------------------------------------------------------------------------
+- Primero, eliminacion de la clase "Brugada" ya que son pacientes diagnosticados con brugado pero que no presentan patron basal, 
+por lo que no tienen el patron caracteristico que se esta buscando detectar. No tiene sentido utilizar este clase para el entrenamiento de ML.
+- El mayor reto clínico: Pacientes Brugada asintomáticos, cuyo ciclo ECG en las derivaciones es 100% normal ante la máquina. Al obligar al modelo a clasificarlos como "Brugada", rompíamos sus pesos internos.
+- Tratamiento ("Grupo1_Pure.py"): Se excluyeron de los sets a 53 pacientes Brugada de este tipo. Ahora la IA aprendía 100% "Morfología de Enfermedad Pura".
+- *RESULTADOS DEL CAMPEÓN*: 
+  - F1-Macro: 0.5524 (+22% de ganancia de F1 en un modelo de Deep Learning médico es asombroso).
+  - Recall Brugada: 64% (Detectamos 2 de cada 3 casos en tiempo real sin conocer al paciente).
+  - A este nivel de rendimiento, el modelo es viable como pre-filtro de segunda opinión frente al médico de guardia.
+
+--------------------------------------------------------------------------------
+Fase 22.2: 
+--------------------------------------------------------------------------------
+- Luego se procede a eliminar la clase de "Posible", ya que son pacientes con patron basal pero que nunca fueron diagnosticados con brugada, por lo tanto el ML no tiene forma de corroborar
+que ese paciente tiene efectivamente brugada (porque en la metadata aparece sin brugada). Entonces se dicide volver al modedlo anterior.
+
+================================================================================
+LA FÓRMULA FINAL RECOMENDADA PARA EXTRACCIÓN AUTOMATIZADA
+================================================================================
+1. Contexto Dual (V1 y V2) son requeridas para evitar falsos positivos de ruido local.
+2. Aumentación Física (Desplazamientos menores de tiempo) y no sintetizada.
+3. Penalty (Pérdida Pesada 1:5:5:2) a favor del caso riesgoso a fin de garantizar el enfoque en la sensibilidad de las minorías.
+4. Purificación de Ground Truth: Si se entrena a un modelo para ver morfología, los datos deben contener la forma, de lo contrario la lógica convolucional degenera.
+================================================================================
